@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Fernando's kitchen</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="look.css">
+</head>
+<body>
+<main class="page" id="page"><div class="top"></div><h1 class="lower">One moment…</h1></main>
+
+<script src="settings.js"></script>
+<script src="jars.js"></script>
+<script>
+/* Where the buttons in Fernando's emails lead:
+     kitchen.html#do=delivered&m=2027-01&k=...        or  do=usual
+   Opening the link changes nothing, because email apps open links to check them. It takes a tap here.
+   The part after the # stays in this browser. It's never sent to the website. */
+(function () {
+  "use strict";
+  var page = document.getElementById("page"), year = null, busy = false, shownAt = 0;
+  var q = {};
+  function read() {
+    q = {};
+    location.hash.slice(1).split("&").forEach(function (b) { var i = b.indexOf("="); try { q[b.slice(0, i)] = decodeURIComponent(b.slice(i + 1)); } catch (e) {} });
+  }
+
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/'/g, "’"); }
+  function draw(title, words, buttons) {
+    page.innerHTML = '<div class="top"></div><h1 class="lower">' + esc(title) + "</h1>" + (words || []).map(function (w) { return '<p class="say">' + esc(w) + "</p>"; }).join("") +
+      '<div class="stack push">' + (buttons || []).map(function (b, i) { return '<button type="button" class="' + (b[2] || "big go") + '" data-n="' + i + '">' + esc(b[0]) + "</button>"; }).join("") + "</div>";
+    Array.prototype.forEach.call(page.querySelectorAll("button"), function (el) {
+      el.onclick = function () { if (!busy && Date.now() - shownAt > 350) buttons[+el.getAttribute("data-n")][1](); };
+    });
+    page.style.minHeight = window.innerHeight + "px"; shownAt = Date.now();
+  }
+
+  function ask(data, ms) {
+    return new Promise(function (yes, no) {
+      var clock = setTimeout(function () { no(new Error("slow")); }, ms);
+      fetch(SETTINGS.orderUrl, data ? { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(data) } : { cache: "no-store" })
+        .then(function (r) { return r.text(); }).then(function (t) {
+          clearTimeout(clock);
+          var a = JSON.parse(t);
+          if (!a || a.ok !== true || !Array.isArray(a.year)) throw new Error(a && a.why || "not a yes");
+          yes(a);
+        }).catch(function (e) { clearTimeout(clock); no(e); });
+    });
+  }
+
+  function entry() { return year && year.filter(function (e) { return e.month === q.m; }).pop() || null; }
+  function name(e) { return PICKLES.jar(e.jar).name + ": " + PICKLES.picked(e).toLowerCase() + "."; }
+  function month() { return PICKLES.month(+q.m.slice(5)); }
+
+  function send(what, undoing) {
+    if (busy) return; busy = true;
+    draw("One moment…");
+    var data = { do: what, month: q.m, secret: q.k || "" };
+    if (undoing) data.what = undoing;                     // which tap to undo, so sending it twice can't undo two things
+    ask(data, 45000).then(function (a) { busy = false; year = a.year; look(undoing ? "undone" : what); }, function (e) {
+      busy = false;
+      if (e.message === "secret") return draw("This button doesn't work anymore.", ["Use the one in your newest email."]);
+      draw("That didn't go through.", ["Nothing is lost. Try again."], [["Try again", function () { send(what, undoing); }]]);
+    });
+  }
+
+  function look(after) {                                  // what's true now, and the one thing to do about it
+    var e = entry(), m = month().name, her = SETTINGS.name;
+    if (q.do === "delivered") {
+      if (e && e.delivered) return draw(m + "'s jar is delivered.", [name(e)].concat(after ? ["The reminders for " + m + " have stopped."] : []), [["Undo", function () { send("undo", "delivered"); }, "plain"]]);
+      return draw(m + "'s jar", [e ? name(e) : year ? her + " hasn't picked. This marks the usual one." : "", after === "undone" ? "It isn't marked delivered anymore." : ""].filter(Boolean),
+        [["Mark it delivered", function () { send("delivered"); }]]);
+    }
+    if (e && e.by !== SETTINGS.from) return draw(her + " picked her " + m + " jar.", [name(e), "Her order is in your email."]);
+    if (e && e.delivered) return draw(m + "'s jar is delivered.", [name(e)]);
+    if (e) return draw("The usual it is.", [name(e), "The list and the steps are in your email. If " + her + " orders, hers takes its place."], [["Undo", function () { send("undo", "usual"); }, "plain"]]);
+    return draw("The usual for " + m, [month().jar ? PICKLES.jar(month().jar).name + ", the usual way." : "The last jar she loved, the way she had it.", after === "undone" ? "It's undone." : ""].filter(Boolean),
+      [["Go with the usual", function () { send("usual"); }]]);
+  }
+
+  function open() {
+    read(); year = null;
+    if (typeof PICKLES === "undefined" || !/^2027-(0[1-9]|1[0-2])$/.test(q.m || "") || (q.do !== "delivered" && q.do !== "usual"))
+      return draw("Nothing to do here.", ["The buttons in your emails open this page."]);
+    if (!SETTINGS.orderUrl) return draw("Not connected yet.", ["This starts working once the order address is in settings.js."]);
+    draw("One moment…");
+    var shown = false;
+    function ready() { if (!shown) { shown = true; look(); } }
+    setTimeout(ready, 5000);                              // the button works even if the year never loads
+    ask(null, 30000).then(function (a) { if (busy || year) return; year = a.year; if (shown) look(); else ready(); }, ready);
+  }
+  window.addEventListener("hashchange", open);
+  open();
+})();
+</script>
+</body>
+</html>

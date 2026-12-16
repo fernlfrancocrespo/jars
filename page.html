@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1100">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>The page that comes with her jar</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="leaf.css">
+<style>
+  /* Two half-letter pages side by side on one landscape letter sheet, to cut down the middle. */
+  @page { size: 11in 8.5in; margin: 0; }
+  html, body { margin: 0; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .sheet { position: relative; width: 11in; height: 8.5in; display: flex; background: #fff; overflow: hidden; }
+  .cut { position: absolute; left: 5.5in; width: 0; height: .2in; border-left: .75pt solid #000; }
+  .cut.top { top: .28in; } .cut.foot { bottom: .28in; }
+
+  .leaf { flex: none; display: flex; flex-direction: column; }
+  .head { display: flex; align-items: center; margin-bottom: .04in; }
+  .head .words { flex: 1 1 0; min-width: 0; }
+  .head .art { flex: none; width: .95in; height: 1.45in; margin-left: .12in; display: flex; align-items: center; justify-content: flex-end; }
+  .head img { max-width: 100%; max-height: 100%; }
+  .leaf .when { margin: 0 0 .02in; }
+  .leaf h1 { margin: 0 0 .07in; }
+  .leaf .words p:last-child { margin: 0; }
+  .leaf .fill { margin-top: auto; }
+  .leaf .fill div { display: flex; align-items: flex-end; margin-top: .17in; white-space: nowrap; }
+  .leaf .fill div::after { content: ""; flex: 1; border-bottom: .75pt solid #000; margin: 0 0 4pt .08in; }
+  .leaf .mine { min-height: .62in; }                    /* room for a line in Fernando's handwriting */
+
+  /* long recipes sit a little closer together; see fit() */
+  .snug .leaf h1 { font-size: 23pt; margin-bottom: .04in; }
+  .snug .leaf h2 { margin: .1in 0 .01in; }
+  .snug .leaf p, .snug .leaf ol { margin-bottom: .05in; }
+  .snug .leaf .when { margin-bottom: 0; }
+  .snug .leaf li { margin-bottom: .015in; }
+  .snug .head { margin-bottom: 0; } .snug .head .art { height: 1.3in; }
+  .snug .leaf .fill div { margin-top: .12in; }
+
+  .tell { font: 18px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; color: #211D17; background: #F7F1E2; padding: 16px 24px; max-width: 11in; box-sizing: border-box; }
+  .tell button { font: inherit; font-weight: 600; min-height: 48px; padding: 8px 22px; border: 0; border-radius: 8px; background: #211D17; color: #F7F1E2; margin-right: 18px; cursor: pointer; }
+  @media print { .tell { display: none; } }
+  @media screen { body { background: #DDD5C3; } .sheet { box-shadow: 0 6px 24px rgba(50,40,20,.2); } }
+</style>
+</head>
+<body>
+<div class="tell" id="tell"></div>
+<div class="sheet" id="sheet"></div>
+
+<script src="settings.js"></script>
+<script src="jars.js"></script>
+<script src="pictures.js"></script>
+<script>
+/* The page that comes with each jar. The order is in the address:
+     page.html#m=2027-01&j=carrot&a=Sweet&b=Slices&x=More%20onions&x=Extra%20soft&s=1
+   m the month, j the jar, a and b her two answers, one x for each extra, s=1 for a second jar,
+   u=1 when Fernando picked it for her. */
+(function () {
+  var sheet = document.getElementById("sheet"), tell = document.getElementById("tell");
+
+  function read() {
+    var o = { extras: [] };
+    location.hash.slice(1).split("&").forEach(function (bit) {
+      var at = bit.indexOf("="), k = bit.slice(0, at), v = "";
+      try { v = decodeURIComponent(bit.slice(at + 1).replace(/\+/g, " ")); } catch (e) {}
+      if (k === "x") o.extras.push(v); else o[k] = v;
+    });
+    var j = PICKLES.jar(o.j);
+    function one(q, v) { return q.options.map(PICKLES.is).indexOf(v) >= 0; }
+    if (!j || !/^2027-(0[1-9]|1[0-2])$/.test(o.m || "") || !one(j.first, o.a) || !one(j.second, o.b)) return null;
+    var fits = PICKLES.extrasFor(j, o.a);
+    return { month: o.m, jar: o.j, first: o.a, second: o.b, extras: o.extras.filter(function (x) { return x !== PICKLES.SHARE && fits.indexOf(x) >= 0; }), share: o.s === "1", mine: o.u === "1" };
+  }
+
+  // Curly quotes, a little room before each j (see leaf.css), and a number always stays on the same line as the word after it.
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/'/g, "’").replace(/([\d⅛¼⅓½⅔¾]) (?=\S)/g, "$1 ").replace(/([ \u00a0])j/g, '$1<span class="j">j</span>');
+  }
+
+  function leaf(o) {
+    var r = PICKLES.recipe(o), m = PICKLES.month(+o.month.slice(5)), way = PICKLES.picked(o);
+    way = way.charAt(0).toLowerCase() + way.slice(1) + ".";
+    return '<div class="leaf"><div class="holes"><i></i><i></i><i></i></div>' +
+      '<div class="head"><div class="words"><p class="when">' + m.name + " 2027" + (m.title ? ", " + m.title : "") + "</p><h1>" + esc(PICKLES.jar(o.jar).name) + "</h1>" +
+      "<p>" + esc(o.mine ? "I picked this one for you: " + way : "The way " + SETTINGS.name + " ordered it: " + way) + '</p></div><div class="art"><img src="' + PICTURES[o.jar].replace(/"/g, "&quot;") + '" alt=""></div></div>' +
+      "<h2>What goes in</h2><p>" + esc(r.goesIn) + ".</p>" +
+      "<h2>How I made it</h2><ol>" + r.made.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ol>" +
+      '<h2>From ' + esc(SETTINGS.from) + '</h2><div class="mine"></div>' +
+      '<div class="fill"><div>Keep it cold. Best by</div><div>I shared it with</div></div></div>';
+  }
+
+  // The roomiest setting that fits. The type never goes under 13 point.
+  function fit() {
+    var sizes = [[14, 1.4, ""], [14, 1.33, "snug"], [13.5, 1.3, "snug"], [13, 1.28, "snug"], [13, 1.22, "snug"]];
+    for (var i = 0; i < sizes.length; i++) {
+      sheet.className = "sheet " + sizes[i][2];
+      var leaves = sheet.querySelectorAll(".leaf");
+      for (var k = 0; k < leaves.length; k++) { leaves[k].style.fontSize = sizes[i][0] + "pt"; leaves[k].style.lineHeight = sizes[i][1]; }
+      var end = leaves[0].getBoundingClientRect().bottom - leaves[0].querySelector(".fill").getBoundingClientRect().bottom;
+      if (end >= .54 * 96) return;                        // the bottom margin is .55 inches
+    }
+  }
+
+  function draw() {
+    var o = read();
+    if (!o) { tell.textContent = "This page needs an order. Open it from the “Print her page” button in an order email."; sheet.style.display = "none"; return; }
+    sheet.style.display = "";
+    var one = leaf(o);
+    sheet.innerHTML = one + one + '<i class="cut top"></i><i class="cut foot"></i>';
+    fit(); document.fonts.ready.then(fit);
+    tell.innerHTML = "<button>Print it</button>One letter sheet, sideways. Cut it down the middle: one half is for " + esc(SETTINGS.name) + "’s book, the other is for your kitchen.";
+    tell.querySelector("button").onclick = function () { window.print(); };
+  }
+  window.addEventListener("hashchange", draw);
+  draw();
+})();
+</script>
+</body>
+</html>

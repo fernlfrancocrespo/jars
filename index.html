@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no, date=no">
+<meta name="theme-color" content="#F7F1E2">
+<title>Twelve Jars for Renee</title>
+<meta name="apple-mobile-web-app-title" content="Twelve Jars">
+<meta name="application-name" content="Twelve Jars">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="look.css">
+</head>
+<body>
+<main class="page" id="page"><div class="top"></div><h1 class="lower">One moment…</h1></main>
+<noscript><p class="say">This page needs a newer browser. Call Fernando.</p></noscript>
+
+<script src="settings.js"></script>
+<script src="jars.js"></script>
+<script src="pictures.js"></script>
+<script>
+/* Her page. Four taps order a jar.
+
+   How it keeps an order safe:
+   - Her order is saved on the phone before it's sent, and stays there until Google says it has it.
+   - Every order has a code that never changes, so sending it twice counts once.
+   - If she closes the page halfway through, it sends the order the next time the page opens.
+
+   It has to run on old iPads (iOS 12), so some newer ways of writing things are missing on purpose. */
+(function () {
+  "use strict";
+  var page = document.getElementById("page");
+
+  // If one of the files above didn't arrive, say so. Never carry on half loaded.
+  if (typeof PICKLES === "undefined" || typeof SETTINGS === "undefined") {
+    page.innerHTML = '<div class="top"></div><h1 class="lower">That didn’t open.</h1><p class="say">Let’s try once more.</p>' +
+      '<div class="stack push"><button class="big go" onclick="location.reload()">Try again</button><p class="quiet">Still stuck? Call Fernando.</p></div>';
+    return;
+  }
+
+  var P = PICKLES, PICS = typeof PICTURES === "undefined" ? {} : PICTURES;
+  var HER = SETTINGS.name, FROM = SETTINGS.from, WHERE = SETTINGS.orderUrl, BRING = SETTINGS.how === "mail" ? "mail" : "bring";
+  var CHRISTMAS = "2026-12-25";
+
+  /* ---------- days ---------- */
+
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function today() { var d = new Date(); return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); }
+  function practicing() { return today() < CHRISTMAS; }
+  function monthNow() {                                   // "2027-03", or "after" once the year is over
+    var t = today();
+    return t < "2027-01-01" ? "2027-01" : t > "2027-12-31" ? "after" : t.slice(0, 7);
+  }
+  function num(m) { return +m.slice(5); }
+  function info(m) { return P.month(num(m)); }
+  function dueDay(m) { return info(m).due || new Date(2027, num(m), 0).getDate(); }
+  function daysLeft(m) {
+    var t = today().split("-");
+    return Math.round((Date.UTC(2027, num(m) - 1, dueDay(m)) - Date.UTC(+t[0], t[1] - 1, +t[2])) / 864e5);
+  }
+  function promise(m) { return daysLeft(m) < 7 ? "as soon as it's ready" : "by " + info(m).name + "\u00a0" + dueDay(m); }
+
+  /* ---------- what this phone remembers ---------- */
+
+  var KEY = "renee-jars", saved = read();
+
+  function read() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+    s = s && typeof s === "object" ? s : {};
+    if (!s.phone) s.phone = "p" + Math.random().toString(36).slice(2, 7);
+    if (!s.year) s.year = [];            // the last year Google sent
+    if (!s.waiting) s.waiting = [];      // orders Google hasn't said yes to yet
+    if (!s.likes) s.likes = {};          // answers to "How was it?" that still have to be sent
+    if (!s.notes) s.notes = {};          // what she wrote, by month, so changing an order doesn't lose it
+    return s;
+  }
+  function keep() { saved.day = today(); try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+  function clearPractice() {                              // on Christmas Day, everything from practice goes
+    if (practicing() || !saved.day || saved.day >= CHRISTMAS) return;
+    saved.year = []; saved.waiting = []; saved.likes = {}; saved.notes = {}; draft = null; keepDraft(); keep();
+  }
+
+  var draft = null;                                       // the order she's in the middle of
+  function keepDraft() { try { sessionStorage.setItem(KEY, JSON.stringify(draft)); } catch (e) {} }
+  function readDraft() { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { return null; } }
+
+  function year() { return saved.year.filter(function (e) { return practicing() || !e.practice; }); }
+  function ordered(m) { var a = year().filter(function (e) { return e.month === m; }); return a[a.length - 1] || null; }
+  function waiting(m) { return saved.waiting.filter(function (o) { return o.month === m; })[0] || null; }
+  function drop(id) { saved.waiting = saved.waiting.filter(function (o) { return o.id !== id; }); }
+
+  /* ---------- talking to Google ---------- */
+
+  var asked = 0, taken = 0;                               // numbers every question, so a slow old answer can't undo a newer one
+
+  function ask(data, ms, again) {
+    var turn = ++asked;
+    return new Promise(function (yes, no) {
+      var stop = typeof AbortController === "function" ? new AbortController() : null;
+      var clock = setTimeout(function () { no(new Error("slow")); if (stop) stop.abort(); }, ms);
+      var o = data ? { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(data), keepalive: !again }     // keepalive: it still goes if she closes the page
+                   : { cache: "no-store" };
+      if (stop) o.signal = stop.signal;
+      fetch(WHERE, o).then(function (r) { return r.text(); }).then(function (t) {
+        var a = JSON.parse(t);                            // Google's error pages aren't JSON, so they stop here
+        if (!a || a.ok !== true || !Array.isArray(a.year)) throw new Error("not a yes");
+        clearTimeout(clock); a.turn = turn; yes(a);
+      }).catch(function (e) { clearTimeout(clock); no(e); });
+    });
+  }
+  function take(answer) {                                 // Google's year is the true one
+    if (answer.turn < taken) return;
+    taken = answer.turn;
+    saved.year = answer.year;
+    saved.year.forEach(function (e) { if (saved.likes[e.month]) e.liked = saved.likes[e.month]; });
+    keep();
+  }
+  function remember(o) {                                  // put an order in the year ourselves
+    saved.year = saved.year.filter(function (e) { return e.month !== o.month; }).concat({ month: o.month, jar: o.jar, first: o.first,
+      second: o.second, extras: o.extras, share: o.share, delivered: false, liked: "", by: HER, practice: o.practice });
+    keep();
+  }
+
+  var loadedAt = 0, loading = false;
+  function load() {                                       // resolves when Google answers, or doesn't
+    if (!WHERE) { loadedAt = Date.now(); return Promise.resolve(false); }
+    loading = true;
+    return ask(null, 30000).then(function (a) { loading = false; loadedAt = Date.now(); take(a); return true; },
+                                 function () { loading = false; return false; });
+  }
+
+  function quietly() {                                    // older orders and answers that never made it: no fuss, just send them
+    if (!WHERE) return;
+    saved.waiting.forEach(function (o) {
+      if (o.month !== month) ask(o, 30000).then(function (a) { drop(o.id); keep(); take(a); again(); }, function () {});
+    });
+    Object.keys(saved.likes).forEach(sendLike);
+  }
+  function sendLike(m) {
+    var liked = saved.likes[m];
+    if (!WHERE) { delete saved.likes[m]; keep(); return; }
+    ask({ do: "liked", id: newId(), month: m, liked: liked }, 30000).then(function (a) {
+      take(a); if (saved.likes[m] === liked) delete saved.likes[m]; keep();
+    }, function () {});
+  }
+
+  function newId() {                                      // phone-time-chance. The time only moves forward, even if the phone's clock is set back.
+    saved.last = Math.max(Date.now(), (saved.last || 0) + 1); keep();
+    return saved.phone + "-" + saved.last.toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+  }
+
+  var sending = false, slowNote = 0;
+  function send() {                                       // the order for this month that's waiting on the phone
+    var o = waiting(month);
+    if (!o || sending) return;
+    sending = true; show("sending");
+    var start = Date.now(), tries = 0;
+    clearTimeout(slowNote);
+    slowNote = setTimeout(function () { var s = document.getElementById("slow"); if (s) s.textContent = "This can take a minute."; }, 7000);
+
+    function done() {
+      clearTimeout(slowNote); sending = false; drop(o.id); keep(); draft = null; keepDraft();
+      if (!ordered(o.month)) remember(o);
+      justSent = o.month; loadedAt = Date.now(); toHome(); quietly();
+    }
+    function fail() { clearTimeout(slowNote); sending = false; show("failed"); }
+    function attempt() {
+      tries++;
+      ask(o, 25000, tries > 1).then(function (a) { take(a); done(); }, function () {
+        if (tries < 3 && Date.now() - start < 30000 && navigator.onLine !== false) setTimeout(attempt, 1500); else fail();
+      });
+    }
+    if (!WHERE) {                                         // not connected. Before Christmas that's practice; after, never say yes to an order nobody gets.
+      setTimeout(function () { if (practicing()) { remember(o); done(); } else fail(); }, 700); return;
+    }
+    attempt();
+  }
+
+  /* ---------- the screens ---------- */
+
+  function amp(s) { return String(s === undefined || s === null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function esc(s) { return amp(s).replace(/'/g, "’"); }                                  // for words she reads
+  function img(jar, alt) { return PICS[jar] ? '<img src="' + amp(PICS[jar]) + '" alt="' + esc(alt) + '">' : ""; }
+  function h1(t, lower) { return '<h1 tabindex="-1"' + (lower ? ' class="lower"' : "") + ">" + esc(t) + "</h1>"; }
+  function say(t) { return '<p class="say">' + esc(t) + "</p>"; }
+  function button(kind, words, what, value) {
+    return '<button type="button" class="' + kind + '" data-do="' + what + '" data-value="' + amp(value) + '">' + esc(words) + "</button>";
+  }
+  function way(e) { return P.picked(e) + "."; }
+  function low(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
+  function howWas(id) {                                   // "How was the 24 Carrot?", "How was A Perfect Pear?"
+    return "How " + (id === "potato" ? "were the " : id === "carrot" || id === "gherkin" ? "was the " : "was ") + P.jar(id).name + "?";
+  }
+
+  var month = "", justSent = "", thanked = "";            // the month this visit is about
+
+  var SCREENS = {
+
+    moment: function () { return h1("One moment…", true); },
+
+    home: function () {
+      if (month === "after") return h1("Twelve jars, all done.") + say("Thank you, " + HER + ".") + theYear() + howWasIt();
+      if (waiting(month)) return SCREENS.failed();
+      var e = ordered(month), name = info(month).name, html;
+      if (!e) return SCREENS.start();
+      if (e.delivered) {
+        var next = num(month) < 12 && P.month(num(month) + 1).name;
+        html = h1("Enjoy your " + name + " jar.") + (next ? say(next + "'s jar opens on " + next + "\u00a01.") : "");
+      } else if (justSent === month) {
+        html = h1("Got it, " + HER + ".") + say("I'll " + BRING + " your " + name + " jar " + promise(month) + ". You're all done.");
+      } else {
+        html = h1("Your " + name + " jar is coming.") + say((e.by === FROM ? "I picked this one for you. " : "") + "I'll " + BRING + " it " + promise(month) + ".");
+      }
+      return html + '<p class="quiet"><b>' + esc(P.jar(e.jar).name) + ".</b> " + esc(way(e) + (saved.notes[month] && e.by !== FROM && !e.delivered ? " I got your note, too." : "")) + "</p>" +
+        howWasIt() + theYear() + '<p class="fact">' + esc(info(month).fact) + "</p>" +
+        (e.delivered ? "" : button("plain push", "Change my order", "start"));
+    },
+
+    start: function () {
+      var i = info(month), j = i.jar && P.jar(i.jar);
+      if (!j) return december(i);
+      return '<p class="month">' + i.name + '</p><div class="art">' + img(j.id) + "</div>" + h1(j.name) + say(j.line) +
+        '<div class="stack push">' + button("big go", "Yes, please", "jar", j.id) + button("plain", "Show me the others", "others") + "</div>";
+    },
+
+    others: function () {
+      return h1("Pick a jar") + "<div>" + P.canPick(num(month)).map(function (j) { return row(j, j.line); }).join("") + "</div>";
+    },
+
+    again: function () {                                  // December, once she's picked a jar she's had before
+      return '<p class="month">' + info(month).name + '</p><div class="art">' + img(draft.jar) + "</div>" + h1(P.jar(draft.jar).name) +
+        say(way(had(draft.jar))) + '<div class="stack push">' + button("big go", "Just like that", "same") + button("big", "Change it a little", "first") + "</div>";
+    },
+
+    first: function () { return question(P.jar(draft.jar).first, "first", "second"); },
+    second: function () { return question(P.jar(draft.jar).second, "second", "extras"); },
+
+    extras: function () {
+      return h1("Anything else?") + say("Tap any you want, or none.") +
+        '<div class="ticks">' + P.extrasFor(P.jar(draft.jar), draft.first).map(function (x) {
+          return '<button type="button" class="tick" data-do="tick" data-value="' + amp(x) + '" aria-pressed="' + ticked(x) + '">' + esc(x) + "</button>";
+        }).join("") + "</div>" +
+        '<textarea id="note" maxlength="1000" aria-label="Or tell me here." placeholder="Or tell me here.">' + amp(draft.note) + "</textarea>" +
+        button("big go push", "Send my order", "send");
+    },
+
+    sending: function () {
+      var o = waiting(month);
+      return h1("Sending it to " + FROM + "…", true) + '<p class="say" id="slow" role="status"></p><div class="art">' + (o ? img(o.jar) : "") + "</div>";
+    },
+
+    failed: function () {
+      return h1("That didn't go through.", true) + say("Your order is safe. Let's try once more.") +
+        '<div class="stack push">' + button("big go", "Try again", "retry") + button("plain", "Change my order", "start") + '<p class="quiet">Still stuck? Call ' + esc(FROM) + ".</p></div>";
+    },
+
+    look: function (m) {                                  // one month, from the year of pictures
+      var e = ordered(m), i = info(m);
+      return '<p class="month">' + i.name + '</p><div class="art">' + img(e ? e.jar : i.jar || "carrot") + "</div>" +
+        h1(e ? P.jar(e.jar).name : P.title(i)) +
+        say(e ? way(e) : i.jar ? P.jar(i.jar).line : i.line) +
+        (!e && today() < m + "-01" ? '<p class="quiet">It opens on ' + i.name + "&nbsp;1.</p>" : "") +
+        (e && e.liked === "Loved it" ? '<p class="quiet">You loved it.</p>' : "");
+    }
+  };
+
+  function row(j, line) {
+    return '<button type="button" class="row" data-do="jar" data-value="' + j.id + '"><span class="pic">' + img(j.id) +
+      '</span><span class="words"><b>' + esc(j.name) + "</b><i>" + esc(line) + "</i></span></button>";
+  }
+
+  function question(q, what, next) {
+    var before = draft.before;                            // her earlier answer, if she's changing something
+    return h1(q.ask, true) + '<div class="stack lower">' + q.options.map(function (x) {
+      var is = P.is(x), hint = x.hint || "";
+      if (before && before[what] === is) hint += (hint ? ", " : "") + "like last time";
+      return '<button type="button" class="big" data-do="answer" data-what="' + what + '" data-next="' + next + '" data-value="' + amp(is) + '">' +
+        esc(is) + (hint ? "<small>" + esc(hint) + "</small>" : "") + "</button>";
+    }).join("") + "</div>";
+  }
+
+  // December: the jars she's had, the ones she loved first, then all the others
+  function had(id) {
+    var a = year().filter(function (e) { return e.jar === id && e.month !== "2027-12"; }).sort(byMonth);
+    return a.filter(function (e) { return e.liked === "Loved it"; }).pop() || a.pop() || null;
+  }
+  function byMonth(a, b) { return a.month < b.month ? -1 : 1; }
+  function december(i) {
+    function rank(j) { var e = had(j.id); return !e ? 4 : e.liked === "Loved it" ? 0 : e.liked === "Not for me" ? 2 : 1; }
+    var jars = P.canPick(12).map(function (j, k) { return { j: j, r: rank(j), k: k }; }).sort(function (a, b) { return a.r - b.r || a.k - b.k; });
+    return '<p class="month">' + i.name + "</p>" + h1(i.title) + say(i.line + " Which was it?") + "<div>" + jars.map(function (x) {
+      var e = had(x.j.id);
+      return row(x.j, e ? (e.liked === "Loved it" ? "You loved it in " : "From ") + info(e.month).name + ": " + low(way(e)) : x.j.line);
+    }).join("") + "</div>";
+  }
+
+  function theYear() {
+    return '<div class="year">' + P.MONTHS.map(function (i) {
+      var m = "2027-" + two(i.n), e = ordered(m);
+      return '<button type="button" data-do="look" data-value="' + m + '"' + (e ? ' class="in"' : "") + ' aria-label="' + esc(i.name + ", " + (e ? P.jar(e.jar).name + ", ordered" : P.title(i))) + '"><span class="pic">' +
+        img(e ? e.jar : i.jar || "carrot") + "</span>" + i.name.slice(0, 3) + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function howWasIt() {                                   // the latest delivered jar she hasn't answered for
+    if (thanked) return '<div class="ask"><p role="status">Thank you. I’ll remember.</p></div>';
+    var e = year().filter(function (e) { return e.delivered && !e.liked; }).sort(byMonth).pop();
+    if (!e) return "";
+    return '<div class="ask"><p>' + esc(howWas(e.jar)) + '</p><div class="three">' + ["Loved it", "It was good", "Not for me"].map(function (w) {
+      return '<button type="button" class="tick" data-do="liked" data-month="' + e.month + '" data-value="' + w + '">' + w + "</button>";
+    }).join("") + "</div></div>";
+  }
+
+  /* ---------- moving between screens ----------
+     Every screen is a step in the phone's own history, so its Back button goes back one screen. */
+
+  var now = "moment", shownAt = 0, quiet = true;
+  function here() { return history.state && history.state.s ? history.state : { s: "home", d: 0 }; }
+
+  function show(s, m) {
+    if ((s === "first" || s === "second" || s === "extras" || s === "again") && !draft) s = "home";
+    if (s === "again" && !had(draft.jar)) s = "first";
+    if (s === "start" && month === "after") s = "home";
+    now = s;
+    var back = here().d > 0 && s !== "sending" && s !== "moment" ? '<button type="button" class="back" data-do="back">← Back</button>' : "";
+    var line = s === "moment" || s === "sending" ? "" : !practicing() ? "" : WHERE ? "This one's practice. It clears itself on Christmas Day." : "This one's practice. Nothing is sent.";
+    page.innerHTML = '<div class="top">' + back + "</div>" + SCREENS[s](m) + (line ? '<p class="practice">' + esc(line) + "</p>" : "");
+    shownAt = Date.now(); fit();
+    if (!quiet) { window.scrollTo(0, 0); var h = page.querySelector("h1"); if (h) try { h.focus({ preventScroll: true }); } catch (e) {} }
+    quiet = false;
+  }
+  function go(s, m) { history.pushState({ s: s, m: m, d: here().d + 1 }, ""); show(s, m); }
+  var unwinding = 0;
+  function toHome() {                                     // back to the first step, so Back doesn't return to a finished order
+    var d = here().d;
+    history.replaceState({ s: "home", d: d }, "");
+    if (!d) return show("home");
+    unwinding = setTimeout(function () { unwinding = 0; show("home"); }, 600);           // in case the phone won't go back
+    history.go(-d);
+  }
+  function again() { if (now === "home" || now === "look") { var y = window.pageYOffset; quiet = true; show(now, here().m); window.scrollTo(0, y); } }   // same screen, newer facts
+
+  window.addEventListener("popstate", function () {
+    var h = here();
+    if (unwinding) { clearTimeout(unwinding); unwinding = 0; return show("home"); }
+    if (sending || now === "moment") return;              // it's on its way; stay on "Sending it to Fernando"
+    justSent = "";
+    show(h.s === "sending" ? "home" : h.s, h.m);
+  });
+
+  function fit() { page.style.minHeight = window.innerHeight + "px"; }           // 100vh is too tall on iPhones
+  window.addEventListener("resize", fit);
+
+  // A drawing that doesn't arrive leaves an empty space, not a broken picture.
+  document.addEventListener("error", function (e) { if (e.target && e.target.tagName === "IMG") e.target.style.visibility = "hidden"; }, true);
+
+  /* ---------- what she taps ---------- */
+
+  function ticked(x) { return x === P.SHARE ? draft.share : draft.extras.indexOf(x) >= 0; }
+
+  function begin(id) {                                    // a fresh order, or the one she's changing. True if it's December and she's had this jar.
+    var mine = waiting(month) || ordered(month);
+    if (mine && mine.jar !== id) mine = null;
+    var e = mine || (num(month) === 12 ? had(id) : null);
+    draft = { month: month, jar: id, first: "", second: "", extras: e ? e.extras.slice() : [], share: e ? !!e.share : false,
+              note: mine ? saved.notes[month] || "" : "", before: e ? { first: e.first, second: e.second } : null };
+    keepDraft();
+    return !!e && !mine;
+  }
+
+  function order() {                                      // save it first, then send it
+    var allowed = P.extrasFor(P.jar(draft.jar), draft.first);
+    var o = { do: "order", id: "", month: draft.month, jar: draft.jar, first: draft.first, second: draft.second,
+              extras: draft.extras.filter(function (x) { return allowed.indexOf(x) >= 0; }), share: !!draft.share,
+              note: String(draft.note || "").trim().slice(0, 1000), practice: practicing() };
+    var old = waiting(o.month);
+    if (old) o.id = old.id;
+    if (!old || JSON.stringify(old) !== JSON.stringify(o)) o.id = newId();               // the very same order again keeps its code
+    saved.waiting = saved.waiting.filter(function (w) { return w.month !== o.month; }).concat(o);
+    saved.notes[o.month] = o.note; keep();
+    history.pushState({ s: "sending", d: here().d + 1 }, "");
+    send();
+  }
+
+  page.addEventListener("input", function (e) { if (e.target.id === "note" && draft) { draft.note = e.target.value; keepDraft(); } });
+
+  page.addEventListener("click", function (e) {
+    var b = e.target; while (b && b !== page && b.tagName !== "BUTTON") b = b.parentNode;
+    if (!b || b === page || !b.getAttribute("data-do")) return;
+    var what = b.getAttribute("data-do"), v = b.getAttribute("data-value");
+    if (what === "tick") {                                // these can be tapped quickly
+      if (v === P.SHARE) draft.share = !draft.share;
+      else if (ticked(v)) draft.extras = draft.extras.filter(function (x) { return x !== v; });
+      else draft.extras.push(v);
+      b.setAttribute("aria-pressed", String(ticked(v))); keepDraft(); return;
+    }
+    if (Date.now() - shownAt < 350) return;               // the second half of a double tap isn't an answer to the next question
+    if (moved() && (now === "home" || now === "start" || now === "others")) return restart();
+    if (what === "back") return history.back();
+    if (what === "others" || what === "start" || what === "first") { justSent = ""; return go(what); }
+    if (what === "look") return go("look", v);
+    if (what === "jar") return go(begin(v) ? "again" : "first");
+    if (what === "answer") { draft[b.getAttribute("data-what")] = v; keepDraft(); return go(b.getAttribute("data-next")); }
+    if (what === "same") { var h = had(draft.jar); draft.first = h.first; draft.second = h.second; draft.extras = h.extras.slice(); draft.share = !!h.share; keepDraft(); return order(); }
+    if (what === "send") { var n = document.getElementById("note"); if (n) draft.note = n.value; keepDraft(); return order(); }
+    if (what === "retry") { clearPractice(); return waiting(month) ? send() : restart(); }
+    if (what === "liked") {
+      var m = b.getAttribute("data-month");
+      saved.likes[m] = v; saved.year.forEach(function (x) { if (x.month === m) x.liked = v; }); keep();
+      thanked = m; b.parentNode.parentNode.innerHTML = '<p role="status">Thank you. I’ll remember.</p>';
+      sendLike(m);
+    }
+  });
+
+  /* ---------- opening, and coming back ---------- */
+
+  var practice = false;
+  function moved() { return monthNow() !== month || practicing() !== practice; }        // a new month, or Christmas Day, since she last looked
+
+  function open() {
+    clearPractice(); month = monthNow(); practice = practicing(); thanked = ""; justSent = "";
+    var h = here(), d = readDraft();
+    draft = h.d > 0 && d && d.month === month ? d : null;
+    if (waiting(month)) return send();                    // she tapped Send, so finish the job
+    show("moment");
+    var shown = false, before = JSON.stringify(saved.year);
+    function ready() {
+      if (shown) return again();                          // a late answer: freshen the screen, but never in the middle of an order
+      shown = true;
+      if (h.s === "look" || (draft && h.s !== "sending")) show(h.s, h.m); else show("home");
+    }
+    setTimeout(function () { if (!shown) ready(); }, 4500);
+    load().then(function () { if (!shown || JSON.stringify(saved.year) !== before) ready(); quietly(); });
+  }
+  function restart() {
+    draft = null; keepDraft(); quiet = true;
+    history.replaceState({ s: "home", d: 0 }, "");
+    open();
+  }
+
+  function cameBack() {                                   // phones keep pages open for weeks, so look at the date again
+    if (document.visibilityState === "hidden" || sending || now === "moment") return;
+    var choosing = now === "first" || now === "second" || now === "extras" || now === "again";
+    if (choosing && Date.now() - shownAt < 36e5) return;  // she only looked away for a minute, so leave her where she was
+    if (moved()) return restart();
+    if (now === "failed" || (now === "home" && month !== "after" && waiting(month))) return send();
+    if ((now === "home" || now === "look" || now === "start") && !loading && Date.now() - loadedAt > 60000) {
+      var before = JSON.stringify(saved.year);
+      load().then(function (ok) { if (ok && JSON.stringify(saved.year) !== before) { justSent = ""; again(); } quietly(); });
+    }
+  }
+  document.addEventListener("visibilitychange", cameBack);
+  window.addEventListener("pageshow", function (e) { if (e.persisted) cameBack(); });
+  window.addEventListener("online", function () { setTimeout(cameBack, 800); });
+
+  if (!history.state || !history.state.s) history.replaceState({ s: "home", d: 0 }, "");
+  try { history.scrollRestoration = "manual"; } catch (e) {}
+  open();
+})();
+</script>
+</body>
+</html>
